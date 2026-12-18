@@ -1,0 +1,1526 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>単純ばり静的解析アプリ（HTML / JS 有限要素法）</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Chart.js via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <!-- SheetJS (xlsx) via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'media',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* カスタムスクロールバーと数値等幅調整 */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    canvas {
+      max-width: 100%;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased min-h-screen">
+  <!-- 通知メッセージボックス（alert()代替） -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+    <!-- ヘッダー -->
+    <header class="mb-6 pb-5 border-b border-slate-200 dark:border-slate-800">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300 mb-2">
+            2D Bernoulli-Euler FEM Solver
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            単純ばり静的解析アプリ（HTML / JS 有限要素法）
+          </h1>
+          <p class="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+            入力パラメータ：支間長 L [m]、ヤング係数 E [N/mm²]、断面二次モーメント I [m⁴]、等分布荷重 q [kN/m]、集中荷重 P [kN]（空欄で無効化）
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="btnResetDefaults"
+            type="button"
+            class="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+          >
+            初期値に戻す
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 警告・エラーバナー領域 -->
+    <div id="errorBanner" class="hidden mb-5 p-4 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-200 text-sm"></div>
+    <div id="zeroLoadBanner" class="hidden mb-5 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-sm flex items-start gap-2.5">
+      <span class="font-bold shrink-0">注意:</span>
+      <span>等分布荷重 q と集中荷重 P の両方が無効（または 0）のため、荷重ゼロの解析結果を表示しています。</span>
+    </div>
+
+    <!-- メインレイアウト: 左サイドバー（入力） + 右メイン（KPI・4段図・一覧表・出力） -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- 入力サイドバー -->
+      <aside class="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6 lg:sticky lg:top-6">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white mb-4 pb-2 border-b border-slate-100 dark:border-slate-800">
+          入力パラメータ
+        </h2>
+
+        <div class="space-y-4">
+          <!-- 支間長 L -->
+          <div>
+            <label for="inputL" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              支間長 L [m]
+            </label>
+            <input
+              id="inputL"
+              type="number"
+              step="0.1"
+              min="0.01"
+              value="6.0"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- ヤング係数 E -->
+          <div>
+            <label for="inputE" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              ヤング係数 E [N/mm²]
+            </label>
+            <input
+              id="inputE"
+              type="number"
+              step="1000"
+              min="0.001"
+              value="200000.0"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- 断面二次モーメント I -->
+          <div>
+            <label for="inputI" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              断面二次モーメント I [m⁴]
+            </label>
+            <input
+              id="inputI"
+              type="text"
+              value="8.0e-5"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">指数表記（例: 8.0e-5）または小数を入力できます。</p>
+          </div>
+
+          <!-- 要素分割数 n_elem -->
+          <div>
+            <label for="selectNElem" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              要素分割数 n_elem（偶数推奨）
+            </label>
+            <select
+              id="selectNElem"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="4">4 要素（5 節点）</option>
+              <option value="6">6 要素（7 節点）</option>
+              <option value="8">8 要素（9 節点）</option>
+              <option value="10" selected>10 要素（11 節点・既定）</option>
+              <option value="12">12 要素（13 節点）</option>
+              <option value="20">20 要素（21 節点）</option>
+            </select>
+          </div>
+
+          <hr class="border-slate-200 dark:border-slate-800 my-4" />
+
+          <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            荷重条件（空欄で無効）
+          </h3>
+
+          <!-- 等分布荷重 q -->
+          <div>
+            <label for="inputQ" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              等分布荷重 q [kN/m]（下向き）
+            </label>
+            <input
+              id="inputQ"
+              type="text"
+              placeholder="空欄で無効（例: 10.0）"
+              value="10.0"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- 集中荷重 P -->
+          <div>
+            <label for="inputP" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              集中荷重 P [kN]（下向き）
+            </label>
+            <input
+              id="inputP"
+              type="text"
+              placeholder="空欄で無効（例: 50.0）"
+              value="50.0"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- 集中荷重 載荷節点 -->
+          <div>
+            <label for="inputPNode" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              集中荷重の載荷節点番号 (<span id="nodeRangeText">1〜11</span>)
+            </label>
+            <input
+              id="inputPNode"
+              type="number"
+              min="1"
+              max="11"
+              step="1"
+              value="6"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </div>
+      </aside>
+
+      <!-- 右側解析結果ペイン -->
+      <main class="lg:col-span-8 space-y-6">
+        <!-- KPI カード群 -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="sm:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5">
+            <div id="kpiMaxDeflLabel" class="text-xs font-medium text-slate-500 dark:text-slate-400">
+              最大たわみ（節点 6 / 位置 x = 3.000 [m]）
+            </div>
+            <div id="kpiMaxDeflValue" class="mt-1.5 text-2xl sm:text-3xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+              0.000 [mm]
+            </div>
+          </div>
+
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 flex flex-col justify-between">
+            <div class="text-xs font-medium text-slate-500 dark:text-slate-400">
+              鉛直支点反力 Ry [kN]
+            </div>
+            <div id="kpiReactions" class="mt-1.5 text-sm font-semibold text-slate-800 dark:text-slate-200 tabular-nums space-y-0.5">
+              <div>左端ピン: 0.000 [kN]</div>
+              <div>右端ローラ: 0.000 [kN]</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4段可視化セクション -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6 space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h2 class="text-lg font-semibold text-slate-900 dark:text-white">
+                解析モデル・断面力図・たわみ曲線
+              </h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                BMD・たわみ曲線は下向きを正として表示しています
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                id="btnDownloadPng"
+                type="button"
+                class="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-sm transition cursor-pointer"
+              >
+                <span>解析結果グラフ（PNG）をダウンロード</span>
+              </button>
+              <button
+                id="btnDownloadExcel"
+                type="button"
+                class="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-sm transition cursor-pointer"
+              >
+                <span>解析結果一覧（Excel .xlsx）をダウンロード</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- (a) 解析モデル図 -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300">(a) 解析モデル図</h3>
+              <span id="modelSummaryBadge" class="text-xs text-slate-500 dark:text-slate-400 tabular-nums"></span>
+            </div>
+            <div class="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-2">
+              <canvas id="modelCanvas" class="w-full h-52 sm:h-56 block"></canvas>
+            </div>
+          </div>
+
+          <!-- (b) せん断力図 (SFD) -->
+          <div class="space-y-2">
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300">(b) せん断力図 SFD [N]</h3>
+            <div class="w-full h-56 sm:h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 p-2">
+              <canvas id="sfdCanvas"></canvas>
+            </div>
+          </div>
+
+          <!-- (c) 曲げモーメント図 (BMD: 下向き正) -->
+          <div class="space-y-2">
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300">(c) 曲げモーメント図 BMD（下向き正）[N·m]</h3>
+            <div class="w-full h-56 sm:h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 p-2">
+              <canvas id="bmdCanvas"></canvas>
+            </div>
+          </div>
+
+          <!-- (d) たわみ曲線（下向き正 [mm]） -->
+          <div class="space-y-2">
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300">(d) たわみ曲線（下向き正）[mm]</h3>
+            <div class="w-full h-56 sm:h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 p-2">
+              <canvas id="deflCanvas"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <!-- 一覧表 1: 支点反力一覧 -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6">
+          <h2 class="text-base sm:text-lg font-semibold text-slate-900 dark:text-white mb-3">
+            支点反力一覧（Excel出力単位: [kN]）
+          </h2>
+          <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm tabular-nums">
+              <thead class="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300">
+                <tr>
+                  <th class="px-4 py-2.5 text-left font-semibold">節点 [-]</th>
+                  <th class="px-4 py-2.5 text-left font-semibold">支点種別 [-]</th>
+                  <th class="px-4 py-2.5 text-right font-semibold">Rx [kN]</th>
+                  <th class="px-4 py-2.5 text-right font-semibold">Ry [kN]</th>
+                </tr>
+              </thead>
+              <tbody id="reactionTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 一覧表 2: 要素断面力一覧 -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6">
+          <h2 class="text-base sm:text-lg font-semibold text-slate-900 dark:text-white mb-3">
+            要素断面力一覧（単位: [kN], [kN·m], [m]）
+          </h2>
+          <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm tabular-nums">
+              <thead class="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300">
+                <tr>
+                  <th class="px-3 py-2.5 text-left font-semibold">要素番号 [-]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">始点位置 x_i [m]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">終点位置 x_j [m]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">軸力 N_i [kN]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">せん断力 V_i [kN]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">曲げモーメント M_i [kN·m]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">せん断力 V_j [kN]</th>
+                  <th class="px-3 py-2.5 text-right font-semibold">曲げモーメント M_j [kN·m]</th>
+                </tr>
+              </thead>
+              <tbody id="elemTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 一覧表 3: 節点たわみ一覧 -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6">
+          <h2 class="text-base sm:text-lg font-semibold text-slate-900 dark:text-white mb-3">
+            節点たわみ一覧（位置 [m], たわみ [mm]）
+          </h2>
+          <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm tabular-nums">
+              <thead class="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300">
+                <tr>
+                  <th class="px-4 py-2.5 text-left font-semibold">節点 [-]</th>
+                  <th class="px-4 py-2.5 text-right font-semibold">位置 x [m]</th>
+                  <th class="px-4 py-2.5 text-right font-semibold">たわみ δ (下向き+) [mm]</th>
+                </tr>
+              </thead>
+              <tbody id="deflTableBody" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * 画面右上にトースト通知を表示する（alert() の代替）
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+      const el = document.createElement('div');
+      const colorClass =
+        type === 'error'
+          ? 'bg-red-600 text-white'
+          : type === 'success'
+          ? 'bg-emerald-600 text-white'
+          : 'bg-slate-800 text-white';
+      el.className = `px-4 py-2.5 rounded-xl shadow-lg text-xs sm:text-sm font-medium pointer-events-auto transition-opacity duration-300 ${colorClass}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    }
+
+    /**
+     * 小数点以下3桁で四捨五入（Half Up: 0.0005以上は切り上げ）して Number を返す
+     * Python の Decimal.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP) と同等の挙動を目指す
+     */
+    function roundHalfUp3(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return 0.0;
+      const sign = num < 0 ? -1 : 1;
+      const absScaled = Math.abs(num) * 1000;
+      // 浮動小数点誤差（例: 1.005 * 1000 = 1004.9999999999999）を軽減する微小補正
+      const roundedAbs = Math.floor(absScaled + 0.5 + 1e-11);
+      const res = (sign * roundedAbs) / 1000;
+      return Object.is(res, -0) ? 0 : res;
+    }
+
+    /**
+     * 小数点以下3桁の固定小数点文字列へフォーマットする
+     */
+    function fmt3(val) {
+      return roundHalfUp3(val).toFixed(3);
+    }
+
+    /**
+     * 任意荷重入力（空欄 / null / 数値）をパースする
+     * 空欄または空白のみの場合は null を返す
+     */
+    function parseOptionalLoad(val, name) {
+      if (val === null || val === undefined) return null;
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (trimmed === '') return null;
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed)) {
+          throw new Error(`${name} には有効な数値または空欄を指定してください: "${val}"`);
+        }
+        return parsed;
+      }
+      if (typeof val === 'number') {
+        if (!Number.isFinite(val)) {
+          throw new Error(`${name} には有効な数値または空欄を指定してください: ${val}`);
+        }
+        return val;
+      }
+      throw new Error(`${name} には有効な数値または空欄を指定してください`);
+    }
+
+    /**
+     * 部分ピボット選択付きガウスの消去法で線形連立方程式 A * x = b を解く
+     */
+    function solveLinearSystem(A, b) {
+      const n = b.length;
+      if (n === 0) return [];
+
+      // 拡大係数行列を構築
+      const M = new Array(n);
+      for (let i = 0; i < n; i++) {
+        M[i] = new Float64Array(n + 1);
+        for (let j = 0; j < n; j++) {
+          M[i][j] = A[i][j];
+        }
+        M[i][n] = b[i];
+      }
+
+      for (let col = 0; col < n; col++) {
+        // ピボット探索
+        let pivotRow = col;
+        let maxAbs = Math.abs(M[col][col]);
+        for (let row = col + 1; row < n; row++) {
+          const val = Math.abs(M[row][col]);
+          if (val > maxAbs) {
+            maxAbs = val;
+            pivotRow = row;
+          }
+        }
+
+        if (maxAbs < 1e-18) {
+          throw new Error('剛性行列が特異（またはほぼ特異）です。入力パラメータを確認してください。');
+        }
+
+        if (pivotRow !== col) {
+          const tmp = M[col];
+          M[col] = M[pivotRow];
+          M[pivotRow] = tmp;
+        }
+
+        // 前進消去
+        const pivotVal = M[col][col];
+        for (let row = col + 1; row < n; row++) {
+          const factor = M[row][col] / pivotVal;
+          if (factor !== 0) {
+            for (let k = col; k <= n; k++) {
+              M[row][k] -= factor * M[col][k];
+            }
+          }
+        }
+      }
+
+      // 後退代入
+      const x = new Float64Array(n);
+      for (let i = n - 1; i >= 0; i--) {
+        let sum = M[i][n];
+        for (let j = i + 1; j < n; j++) {
+          sum -= M[i][j] * x[j];
+        }
+        x[i] = sum / M[i][i];
+      }
+
+      return Array.from(x);
+    }
+
+    /**
+     * 6x6 2Dベルヌーイ・オイラーはり要素剛性行列（全体座標系 [ux_i, uy_i, rz_i, ux_j, uy_j, rz_j]）を生成
+     * はりが水平（x軸方向、角度0）のため、局所座標系と全体座標系は一致
+     */
+    function buildBeamElementStiffness(EA, EI, le) {
+      const kAxial = EA / le;
+      const c = EI / (le * le * le);
+      const k11 = 12.0 * c;
+      const k12 = 6.0 * le * c;
+      const k22 = 4.0 * le * le * c;
+      const k24 = 2.0 * le * le * c;
+
+      return [
+        [kAxial, 0.0, 0.0, -kAxial, 0.0, 0.0],
+        [0.0, k11, k12, 0.0, -k11, k12],
+        [0.0, k12, k22, 0.0, -k12, k24],
+        [-kAxial, 0.0, 0.0, kAxial, 0.0, 0.0],
+        [0.0, -k11, -k12, 0.0, k11, -k12],
+        [0.0, k12, k24, 0.0, -k12, k22],
+      ];
+    }
+
+    /**
+     * 等分布下向き荷重 q_n_m [N/m] に対する要素等価節点荷重ベクトル（全体座標系 [ux_i, uy_i, rz_i, ux_j, uy_j, rz_j]）
+     * OpenSees beamUniform -q_n_m の規約（下向き fy = -q*L/2、左端反時計回りモーメント -q*L^2/12、右端 +q*L^2/12）に合わせる
+     */
+    function buildUniformLoadElementVector(q_n_m, le) {
+      const fy = (-q_n_m * le) / 2.0;
+      const mzLeft = (-q_n_m * le * le) / 12.0;
+      const mzRight = (q_n_m * le * le) / 12.0;
+      return [0.0, fy, mzLeft, 0.0, fy, mzRight];
+    }
+
+    /**
+     * 単純ばり静的解析メイン関数（2D ベルヌーイ・オイラーはり有限要素法）
+     */
+    function runBeamAnalysis(params) {
+      const L = Number(params.L);
+      const E_n_mm2 = Number(params.E);
+      const I = Number(params.I);
+      let nElem = parseInt(params.n_elem, 10) || 10;
+      if (nElem < 2) nElem = 2;
+      if (nElem % 2 !== 0) nElem += 1;
+
+      if (!Number.isFinite(L) || L <= 0) {
+        throw new Error('支間長 L [m] には正の数値を指定してください。');
+      }
+      if (!Number.isFinite(E_n_mm2) || E_n_mm2 <= 0) {
+        throw new Error('ヤング係数 E [N/mm²] には正の数値を指定してください。');
+      }
+      if (!Number.isFinite(I) || I <= 0) {
+        throw new Error('断面二次モーメント I [m⁴] には正の数値を指定してください。');
+      }
+
+      const qVal = parseOptionalLoad(params.q_input, '等分布荷重 q');
+      const pVal = parseOptionalLoad(params.P_input, '集中荷重 P');
+      const pNode = parseInt(params.P_node, 10);
+
+      const useQ = qVal !== null && qVal !== 0.0;
+      const useP = pVal !== null && pVal !== 0.0;
+
+      const nNodes = nElem + 1;
+      if (useP && (!Number.isInteger(pNode) || pNode < 1 || pNode > nNodes)) {
+        throw new Error(`集中荷重の載荷節点 P_node=${pNode} は 1 〜 ${nNodes} の範囲で指定してください。`);
+      }
+
+      // 単位変換（Python版と同一規約）
+      const E_pa = E_n_mm2 * 1.0e6; // N/mm^2 -> Pa (N/m^2)
+      const q_n_m = useQ ? qVal * 1.0e3 : 0.0; // kN/m -> N/m
+      const p_n = useP ? pVal * 1.0e3 : 0.0; // kN -> N
+      const A_dummy = 1.0; // m^2
+
+      const le = L / nElem;
+      const xs = [];
+      for (let i = 0; i < nNodes; i++) {
+        xs.push((L * i) / nElem);
+      }
+
+      // 全体自由度数: 各節点 [ux, uy, rz] の 3 自由度
+      const totalDof = 3 * nNodes;
+      const K_full = Array.from({ length: totalDof }, () => new Float64Array(totalDof));
+      const F_applied = new Float64Array(totalDof); // 外力ベクトル（集中荷重等）
+      const F_equiv = new Float64Array(totalDof);   // 等価節点荷重（等分布荷重等）の集約
+
+      const ke = buildBeamElementStiffness(E_pa * A_dummy, E_pa * I, le);
+      const feqElem = useQ ? buildUniformLoadElementVector(q_n_m, le) : [0, 0, 0, 0, 0, 0];
+
+      // 要素剛性行列・等価節点荷重の全体アセンブリ
+      const elemKeList = [];
+      const elemFeqList = [];
+
+      for (let e = 0; e < nElem; e++) {
+        const dofs = [
+          3 * e,
+          3 * e + 1,
+          3 * e + 2,
+          3 * (e + 1),
+          3 * (e + 1) + 1,
+          3 * (e + 1) + 2,
+        ];
+
+        elemKeList.push(ke);
+        elemFeqList.push(feqElem);
+
+        for (let r = 0; r < 6; r++) {
+          const gr = dofs[r];
+          F_equiv[gr] += feqElem[r];
+          for (let c = 0; c < 6; c++) {
+            const gc = dofs[c];
+            K_full[gr][gc] += ke[r][c];
+          }
+        }
+      }
+
+      // 集中荷重 P（下向きなので uy 方向に -p_n）
+      if (useP) {
+        const dofUyP = 3 * (pNode - 1) + 1;
+        F_applied[dofUyP] += -p_n;
+      }
+
+      // 境界条件（単純支持）:
+      // 節点 1（左端ピン）: ux(0) = 0, uy(1) = 0, rz(2) 自由
+      // 節点 nNodes（右端ローラ）: ux(3*(nNodes-1)) 自由, uy(3*(nNodes-1)+1) = 0, rz(3*(nNodes-1)+2) 自由
+      const restrainedDofs = new Set([
+        0,
+        1,
+        3 * (nNodes - 1) + 1,
+      ]);
+
+      const freeDofs = [];
+      for (let d = 0; d < totalDof; d++) {
+        if (!restrainedDofs.has(d)) {
+          freeDofs.push(d);
+        }
+      }
+
+      // 自由自由度部分行列 K_ff * u_f = rhs_f を解く
+      const m = freeDofs.length;
+      const K_ff = Array.from({ length: m }, (_, i) => {
+        const rowArr = new Float64Array(m);
+        const gr = freeDofs[i];
+        for (let j = 0; j < m; j++) {
+          rowArr[j] = K_full[gr][freeDofs[j]];
+        }
+        return rowArr;
+      });
+
+      const rhs_f = new Float64Array(m);
+      for (let i = 0; i < m; i++) {
+        const gr = freeDofs[i];
+        rhs_f[i] = F_applied[gr] + F_equiv[gr];
+      }
+
+      const uFree = solveLinearSystem(K_ff, rhs_f);
+      const u = new Float64Array(totalDof);
+      for (let i = 0; i < m; i++) {
+        u[freeDofs[i]] = uFree[i];
+      }
+
+      // 支点反力ベクトル R = K_full * u - (F_applied + F_equiv)
+      const R_vec = new Float64Array(totalDof);
+      for (let r = 0; r < totalDof; r++) {
+        let ku = 0.0;
+        for (let c = 0; c < totalDof; c++) {
+          ku += K_full[r][c] * u[c];
+        }
+        R_vec[r] = ku - (F_applied[r] + F_equiv[r]);
+      }
+
+      const rLeftX_n = R_vec[0];
+      const rLeftY_n = R_vec[1];
+      const rRightX_n = R_vec[3 * (nNodes - 1)];
+      const rRightY_n = R_vec[3 * (nNodes - 1) + 1];
+
+      const reactionRowsKn = [
+        [1, '左端ピン', roundHalfUp3(rLeftX_n / 1.0e3), roundHalfUp3(rLeftY_n / 1.0e3)],
+        [nNodes, '右端ローラ', roundHalfUp3(rRightX_n / 1.0e3), roundHalfUp3(rRightY_n / 1.0e3)],
+      ];
+
+      // 要素断面力と SFD / BMD 座標データの算出
+      // OpenSees eleForce 規約に整合する要素端力:
+      // f_elem = k_elem * u_elem - f_eq_elem
+      // f_elem = [N_i, V_i, M_i, N_j, V_j, M_j]
+      const elemRowsKnM = [];
+      const sfdX = [];
+      const sfdV = [];
+      const bmdX = [];
+      const bmdM = [];
+
+      for (let e = 0; e < nElem; e++) {
+        const dofs = [
+          3 * e,
+          3 * e + 1,
+          3 * e + 2,
+          3 * (e + 1),
+          3 * (e + 1) + 1,
+          3 * (e + 1) + 2,
+        ];
+
+        const fElem = new Float64Array(6);
+        for (let r = 0; r < 6; r++) {
+          let sum = 0.0;
+          for (let c = 0; c < 6; c++) {
+            sum += elemKeList[e][r][c] * u[dofs[c]];
+          }
+          fElem[r] = sum - elemFeqList[e][r];
+        }
+
+        const n_i_n = fElem[0];
+        const v_i_n = fElem[1];
+        const m_i_nm = fElem[2];
+        const v_j_n = fElem[4];
+        const m_j_nm = fElem[5];
+
+        const x_i_m = xs[e];
+        const x_j_m = xs[e + 1];
+        const elemNo = e + 1;
+
+        elemRowsKnM.push([
+          elemNo,
+          roundHalfUp3(x_i_m),
+          roundHalfUp3(x_j_m),
+          roundHalfUp3(n_i_n / 1.0e3),
+          roundHalfUp3(v_i_n / 1.0e3),
+          roundHalfUp3(m_i_nm / 1.0e3),
+          roundHalfUp3(v_j_n / 1.0e3),
+          roundHalfUp3(m_j_nm / 1.0e3),
+        ]);
+
+        // SFD / BMD 折れ線データ（Pythonスクリプトと同一規約）
+        sfdX.push(x_i_m, x_j_m);
+        sfdV.push(v_i_n, -v_j_n);
+
+        bmdX.push(x_i_m, x_j_m);
+        bmdM.push(-m_i_nm, m_j_nm);
+      }
+
+      // 節点たわみ（下向き正 [mm]）
+      const deflMmRaw = [];
+      const deflRowsMm = [];
+
+      let maxIdx = 0;
+      let maxVal = -Infinity;
+
+      for (let i = 0; i < nNodes; i++) {
+        const uy_m = u[3 * i + 1];
+        const deflValRaw = -uy_m * 1000.0;
+        deflMmRaw.push(deflValRaw);
+
+        if (deflValRaw > maxVal) {
+          maxVal = deflValRaw;
+          maxIdx = i;
+        }
+
+        const xRounded = roundHalfUp3(xs[i]);
+        const deflRounded = roundHalfUp3(deflValRaw);
+        deflRowsMm.push([i + 1, xRounded, deflRounded]);
+      }
+
+      const maxInfo = {
+        defl_mm: roundHalfUp3(deflMmRaw[maxIdx]),
+        node: maxIdx + 1,
+        x: roundHalfUp3(xs[maxIdx]),
+        r_left_x_n: rLeftX_n,
+        r_left_y_n: rLeftY_n,
+        r_right_x_n: rRightX_n,
+        r_right_y_n: rRightY_n,
+        use_q: useQ,
+        use_p: useP,
+        q_val: qVal,
+        p_val: pVal,
+        p_node: pNode,
+        n_nodes: nNodes,
+        n_elem: nElem,
+      };
+
+      return {
+        L,
+        E_n_mm2,
+        I,
+        maxInfo,
+        reactionRowsKn,
+        elemRowsKnM,
+        deflRowsMm,
+        plotData: {
+          xs,
+          sfdX,
+          sfdV,
+          bmdX,
+          bmdM,
+          deflMmRaw,
+        },
+      };
+    }
+
+    /**
+     * (a) 解析モデル図を Canvas に描画する
+     */
+    function drawModelCanvas(canvas, result) {
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const width = Math.max(300, rect.width || canvas.parentElement.clientWidth || 700);
+      const height = Math.max(180, rect.height || 220);
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+
+      const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const textMain = isDark ? '#e2e8f0' : '#1e293b';
+      const textMuted = isDark ? '#94a3b8' : '#64748b';
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(100, 116, 139, 0.18)';
+      const beamColor = '#2563eb';
+      const supportColor = isDark ? '#cbd5e1' : '#334155';
+      const qColor = '#dc2626';
+      const pColor = '#0284c7';
+      const rColor = '#16a34a';
+
+      const { L, maxInfo, plotData } = result;
+      const { xs } = plotData;
+      const nNodes = xs.length;
+
+      const padLeft = Math.max(52, width * 0.08);
+      const padRight = Math.max(52, width * 0.08);
+      const plotW = Math.max(120, width - padLeft - padRight);
+      const beamY = height * 0.54;
+
+      const xToPx = (xVal) => padLeft + (xVal / L) * plotW;
+
+      // 垂直グリッド線（節点位置）
+      ctx.strokeStyle = gridColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      for (let i = 0; i < nNodes; i++) {
+        const px = xToPx(xs[i]);
+        ctx.beginPath();
+        ctx.moveTo(px, 24);
+        ctx.lineTo(px, height - 24);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // 支点記号（左端ピン・右端ローラ）
+      const triH = Math.min(20, height * 0.09);
+      const triHalfW = triH * 0.72;
+
+      // 左端ピン
+      const xLeft = xToPx(0);
+      ctx.fillStyle = supportColor;
+      ctx.beginPath();
+      ctx.moveTo(xLeft, beamY);
+      ctx.lineTo(xLeft - triHalfW, beamY + triH);
+      ctx.lineTo(xLeft + triHalfW, beamY + triH);
+      ctx.closePath();
+      ctx.fill();
+
+      // 右端ローラ
+      const xRight = xToPx(L);
+      ctx.fillStyle = supportColor;
+      ctx.beginPath();
+      ctx.moveTo(xRight, beamY);
+      ctx.lineTo(xRight - triHalfW, beamY + triH * 0.8);
+      ctx.lineTo(xRight + triHalfW, beamY + triH * 0.8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = supportColor;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(xRight - triHalfW * 1.15, beamY + triH * 0.96);
+      ctx.lineTo(xRight + triHalfW * 1.15, beamY + triH * 0.96);
+      ctx.stroke();
+
+      // はり部材本体
+      ctx.strokeStyle = beamColor;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(xLeft, beamY);
+      ctx.lineTo(xRight, beamY);
+      ctx.stroke();
+
+      // 節点プロットと節点番号
+      for (let i = 0; i < nNodes; i++) {
+        const px = xToPx(xs[i]);
+        ctx.fillStyle = beamColor;
+        ctx.beginPath();
+        ctx.arc(px, beamY, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = textMuted;
+        ctx.font = '11px "Inter", "Noto Sans JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(`${i + 1}`, px, beamY + 6);
+      }
+
+      // 要素番号（各要素の中点付近に表示）
+      const elemColor = isDark ? '#93c5fd' : '#1d4ed8';
+      for (let e = 0; e < nNodes - 1; e++) {
+        const midX = (xToPx(xs[e]) + xToPx(xs[e + 1])) / 2;
+        const labelY = beamY - 11;
+        const labelText = `(${e + 1})`;
+
+        ctx.save();
+        ctx.font = '600 10.5px "Inter", "Noto Sans JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const textW = ctx.measureText(labelText).width;
+        const padX = 4;
+        const pillH = 14;
+        ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.82)' : 'rgba(255, 255, 255, 0.88)';
+        ctx.fillRect(midX - textW / 2 - padX, labelY - pillH / 2, textW + padX * 2, pillH);
+
+        ctx.fillStyle = elemColor;
+        ctx.fillText(labelText, midX, labelY);
+        ctx.restore();
+      }
+
+      // 矢印描画ヘルパー
+      const drawArrow = (x1, y1, x2, y2, color, lw = 1.6, headLen = 7) => {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+
+      // 等分布荷重 q（下向き）
+      const qTopY = beamY - Math.min(44, height * 0.2);
+      const qBotY = beamY - 4;
+      if (maxInfo.use_q) {
+        ctx.strokeStyle = qColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(xLeft, qTopY);
+        ctx.lineTo(xRight, qTopY);
+        ctx.stroke();
+
+        const arrowCount = 11;
+        for (let k = 0; k < arrowCount; k++) {
+          const ratio = 0.04 + (0.92 * k) / (arrowCount - 1);
+          const ax = xToPx(ratio * L);
+          drawArrow(ax, qTopY, ax, qBotY, qColor, 1.3, 6);
+        }
+
+        ctx.fillStyle = qColor;
+        ctx.font = '600 12px "Inter", "Noto Sans JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`q = ${maxInfo.q_val} [kN/m]`, (xLeft + xRight) / 2, qTopY - 4);
+      }
+
+      // 集中荷重 P（下向き）
+      if (maxInfo.use_p) {
+        const pX = xToPx(xs[maxInfo.p_node - 1]);
+        const pTopY = Math.max(22, qTopY - 26);
+        drawArrow(pX, pTopY, pX, beamY - 3, pColor, 2.5, 8.5);
+
+        ctx.fillStyle = pColor;
+        ctx.beginPath();
+        ctx.arc(pX, beamY, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = '700 12px "Inter", "Noto Sans JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`P = ${maxInfo.p_val} [kN] (節点${maxInfo.p_node})`, pX, pTopY - 4);
+      }
+
+      // 支点反力 Ry ラベル
+      ctx.fillStyle = rColor;
+      ctx.font = '600 11.5px "Inter", "Noto Sans JP", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`Ry=${fmt3(maxInfo.r_left_y_n)} [N]`, xLeft, beamY + triH + 14);
+      ctx.fillText(`Ry=${fmt3(maxInfo.r_right_y_n)} [N]`, xRight, beamY + triH + 14);
+
+      // 支間長 L ラベル
+      ctx.fillStyle = textMain;
+      ctx.font = '11px "Inter", "Noto Sans JP", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`x: 0.000 〜 ${fmt3(L)} [m]`, width - 10, height - 16);
+
+      ctx.restore();
+    }
+
+    // Chart.js インスタンス保持
+    let sfdChart = null;
+    let bmdChart = null;
+    let deflChart = null;
+
+    /**
+     * ゼロ基準線と面積塗りつぶしを持つ折れ線チャートを生成・更新する
+     */
+    function upsertLineChart(existingChart, canvasId, config) {
+      if (existingChart) {
+        existingChart.destroy();
+      }
+      const ctx = document.getElementById(canvasId).getContext('2d');
+      return new Chart(ctx, config);
+    }
+
+    /**
+     * ゼロライン描画プラグイン
+     */
+    const zeroLinePlugin = {
+      id: 'zeroLinePlugin',
+      beforeDatasetsDraw(chart) {
+        const { ctx, chartArea, scales } = chart;
+        if (!chartArea || !scales.y) return;
+        const yZero = scales.y.getPixelForValue(0);
+        if (yZero < chartArea.top || yZero > chartArea.bottom) return;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(chartArea.left, yZero);
+        ctx.lineTo(chartArea.right, yZero);
+        ctx.stroke();
+        ctx.restore();
+      },
+    };
+
+    /**
+     * (b), (c), (d) の 3 つの Chart.js グラフを更新する
+     */
+    function updateCharts(result) {
+      const { plotData, L } = result;
+      const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const tickColor = isDark ? '#cbd5e1' : '#334155';
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(148, 163, 184, 0.35)';
+
+      const commonXScale = {
+        type: 'linear',
+        min: 0,
+        max: L,
+        grid: { color: gridColor },
+        ticks: {
+          color: tickColor,
+          callback: (v) => Number(v).toFixed(1),
+        },
+        title: {
+          display: true,
+          text: '支間位置 x [m]',
+          color: tickColor,
+          font: { size: 12, weight: '600' },
+        },
+      };
+
+      // (b) せん断力図 SFD [N]
+      const sfdPoints = plotData.sfdX.map((x, idx) => ({ x, y: plotData.sfdV[idx] }));
+      sfdChart = upsertLineChart(sfdChart, 'sfdCanvas', {
+        type: 'line',
+        data: {
+          datasets: [
+            {
+              label: 'せん断力 V [N]',
+              data: sfdPoints,
+              borderColor: '#ea580c',
+              backgroundColor: 'rgba(234, 88, 12, 0.22)',
+              borderWidth: 2,
+              pointRadius: 2.5,
+              fill: 'origin',
+              tension: 0,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          parsing: false,
+          plugins: {
+            legend: { labels: { color: tickColor } },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => `V = ${fmt3(ctx.parsed.y)} [N] (x = ${fmt3(ctx.parsed.x)} [m])`,
+              },
+            },
+          },
+          scales: {
+            x: commonXScale,
+            y: {
+              grid: { color: gridColor },
+              ticks: { color: tickColor },
+              title: {
+                display: true,
+                text: 'せん断力 V [N]',
+                color: tickColor,
+                font: { size: 12, weight: '600' },
+              },
+            },
+          },
+        },
+        plugins: [zeroLinePlugin],
+      });
+
+      // (c) 曲げモーメント図 BMD [N·m]（下向き正 / y軸反転）
+      const bmdPoints = plotData.bmdX.map((x, idx) => ({ x, y: plotData.bmdM[idx] }));
+      bmdChart = upsertLineChart(bmdChart, 'bmdCanvas', {
+        type: 'line',
+        data: {
+          datasets: [
+            {
+              label: '曲げモーメント M [N·m]（下向き正）',
+              data: bmdPoints,
+              borderColor: '#16a34a',
+              backgroundColor: 'rgba(22, 163, 74, 0.22)',
+              borderWidth: 2,
+              pointRadius: 2.5,
+              fill: 'origin',
+              tension: 0,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          parsing: false,
+          plugins: {
+            legend: { labels: { color: tickColor } },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => `M = ${fmt3(ctx.parsed.y)} [N·m] (x = ${fmt3(ctx.parsed.x)} [m])`,
+              },
+            },
+          },
+          scales: {
+            x: commonXScale,
+            y: {
+              reverse: true,
+              grid: { color: gridColor },
+              ticks: { color: tickColor },
+              title: {
+                display: true,
+                text: '曲げモーメント M [N·m]（下+）',
+                color: tickColor,
+                font: { size: 12, weight: '600' },
+              },
+            },
+          },
+        },
+        plugins: [zeroLinePlugin],
+      });
+
+      // (d) たわみ曲線 δ [mm]（下向き正 / y軸反転）
+      const deflPoints = plotData.xs.map((x, idx) => ({ x, y: plotData.deflMmRaw[idx] }));
+      deflChart = upsertLineChart(deflChart, 'deflCanvas', {
+        type: 'line',
+        data: {
+          datasets: [
+            {
+              label: 'たわみ δ [mm]（下向き正）',
+              data: deflPoints,
+              borderColor: '#7c3aed',
+              backgroundColor: 'rgba(124, 58, 237, 0.2)',
+              borderWidth: 2.2,
+              pointRadius: 3.5,
+              fill: 'origin',
+              tension: 0.15,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          parsing: false,
+          plugins: {
+            legend: { labels: { color: tickColor } },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => `δ = ${fmt3(ctx.parsed.y)} [mm] (x = ${fmt3(ctx.parsed.x)} [m])`,
+              },
+            },
+          },
+          scales: {
+            x: commonXScale,
+            y: {
+              reverse: true,
+              grid: { color: gridColor },
+              ticks: { color: tickColor },
+              title: {
+                display: true,
+                text: 'たわみ δ [mm]（下+）',
+                color: tickColor,
+                font: { size: 12, weight: '600' },
+              },
+            },
+          },
+        },
+        plugins: [zeroLinePlugin],
+      });
+    }
+
+    /**
+     * 3つの結果テーブル（支点反力・要素断面力・節点たわみ）を描画する
+     */
+    function renderTables(result) {
+      // 1. 支点反力一覧 [kN]
+      const reacBody = document.getElementById('reactionTableBody');
+      reacBody.innerHTML = result.reactionRowsKn
+        .map(
+          (row) => `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+            <td class="px-4 py-2 text-left font-medium">${row[0]}</td>
+            <td class="px-4 py-2 text-left">${row[1]}</td>
+            <td class="px-4 py-2 text-right font-mono">${fmt3(row[2])}</td>
+            <td class="px-4 py-2 text-right font-mono">${fmt3(row[3])}</td>
+          </tr>`
+        )
+        .join('');
+
+      // 2. 要素断面力一覧 [kN], [kN·m], [m]
+      const elemBody = document.getElementById('elemTableBody');
+      elemBody.innerHTML = result.elemRowsKnM
+        .map(
+          (r) => `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+            <td class="px-3 py-2 text-left font-medium">${r[0]}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[1])}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[2])}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[3])}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[4])}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[5])}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[6])}</td>
+            <td class="px-3 py-2 text-right font-mono">${fmt3(r[7])}</td>
+          </tr>`
+        )
+        .join('');
+
+      // 3. 節点たわみ一覧（位置 [m], たわみ [mm]）
+      const deflBody = document.getElementById('deflTableBody');
+      deflBody.innerHTML = result.deflRowsMm
+        .map(
+          (d) => `
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+            <td class="px-4 py-2 text-left font-medium">${d[0]}</td>
+            <td class="px-4 py-2 text-right font-mono">${fmt3(d[1])}</td>
+            <td class="px-4 py-2 text-right font-mono">${fmt3(d[2])}</td>
+          </tr>`
+        )
+        .join('');
+    }
+
+    /**
+     * 4段サマリー図（タイトル + モデル図 + SFD + BMD + たわみ曲線）を合成して PNG ダウンロードする
+     */
+    function exportSummaryPng(result) {
+      if (!result) return;
+      try {
+        const outW = 1200;
+        const headerH = 76;
+        const panelH = 290;
+        const outH = headerH + panelH * 4 + 24;
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW;
+        outCanvas.height = outH;
+        const ctx = outCanvas.getContext('2d');
+
+        // 白背景
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outW, outH);
+
+        // タイトルヘッダ
+        const qLabel = result.maxInfo.use_q ? `${result.maxInfo.q_val} [kN/m]` : '無効';
+        const pLabel = result.maxInfo.use_p
+          ? `${result.maxInfo.p_val} [kN] (節点${result.maxInfo.p_node})`
+          : '無効';
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 20px "Inter", "Noto Sans JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('単純ばり静的解析結果サマリー（4段図）', outW / 2, 28);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = '13.5px "Inter", "Noto Sans JP", sans-serif';
+        ctx.fillText(
+          `L=${result.L} [m], E=${result.E_n_mm2} [N/mm²], I=${result.I.toExponential(3)} [m⁴], q=${qLabel}, P=${pLabel}, 最大たわみ=${fmt3(result.maxInfo.defl_mm)} [mm]`,
+          outW / 2,
+          55
+        );
+
+        // (a) 解析モデル図をオフスクリーン描画して合成
+        const tmpModel = document.createElement('canvas');
+        tmpModel.style.width = `${outW - 80}px`;
+        tmpModel.style.height = `${panelH - 28}px`;
+        document.body.appendChild(tmpModel);
+        drawModelCanvas(tmpModel, result);
+        ctx.drawImage(tmpModel, 40, headerH + 14, outW - 80, panelH - 28);
+        document.body.removeChild(tmpModel);
+
+        // (b), (c), (d) Chart.js キャンバスを合成
+        const chartCanvases = [
+          document.getElementById('sfdCanvas'),
+          document.getElementById('bmdCanvas'),
+          document.getElementById('deflCanvas'),
+        ];
+
+        chartCanvases.forEach((cEl, idx) => {
+          if (!cEl) return;
+          const topY = headerH + panelH * (idx + 1) + 12;
+          ctx.drawImage(cEl, 40, topY, outW - 80, panelH - 24);
+        });
+
+        const dataUrl = outCanvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.download = 'beam_analysis_summary.png';
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast('解析結果グラフ（PNG）をダウンロードしました。', 'success');
+      } catch (err) {
+        showToast(`PNG出力に失敗しました: ${err.message}`, 'error');
+      }
+    }
+
+    /**
+     * SheetJS を用いて支点反力・要素断面力・節点たわみの 3 シート Excel (.xlsx) を生成・ダウンロードする
+     */
+    function exportExcelXlsx(result) {
+      if (!result || typeof XLSX === 'undefined') {
+        showToast('Excel出力ライブラリの初期化に失敗しました。', 'error');
+        return;
+      }
+
+      try {
+        const wb = XLSX.utils.book_new();
+
+        // 1. 支点反力シート（kN）
+        const reacAoa = [
+          ['節点 [-]', '支点種別 [-]', 'Rx [kN]', 'Ry [kN]'],
+          ...result.reactionRowsKn.map((r) => [r[0], r[1], r[2], r[3]]),
+        ];
+        const wsReac = XLSX.utils.aoa_to_sheet(reacAoa);
+
+        // 2. 要素断面力シート（kN, kN·m, m）
+        const elemAoa = [
+          [
+            '要素番号 [-]',
+            '始点位置 x_i [m]',
+            '終点位置 x_j [m]',
+            '軸力 N_i [kN]',
+            'せん断力 V_i [kN]',
+            '曲げモーメント M_i [kN·m]',
+            'せん断力 V_j [kN]',
+            '曲げモーメント M_j [kN·m]',
+          ],
+          ...result.elemRowsKnM,
+        ];
+        const wsElem = XLSX.utils.aoa_to_sheet(elemAoa);
+
+        // 3. 節点たわみシート（位置 [m], たわみ [mm]）
+        const deflAoa = [
+          ['節点 [-]', '位置 x [m]', 'たわみ δ (下向き+) [mm]'],
+          ...result.deflRowsMm,
+        ];
+        const wsDefl = XLSX.utils.aoa_to_sheet(deflAoa);
+
+        // 全シートの数値セルに "0.000" 書式を設定
+        const applyNumberFormat = (ws) => {
+          if (!ws || !ws['!ref']) return;
+          const range = XLSX.utils.decode_range(ws['!ref']);
+          for (let R = range.s.r + 1; R <= range.e.r; R++) {
+            for (let C = range.s.c; C <= range.e.c; C++) {
+              const cellRef = XLSX.utils.encode_cell({ r: R, c: C });
+              const cell = ws[cellRef];
+              if (cell && typeof cell.v === 'number') {
+                cell.t = 'n';
+                cell.z = '0.000';
+              }
+            }
+          }
+        };
+
+        applyNumberFormat(wsReac);
+        applyNumberFormat(wsElem);
+        applyNumberFormat(wsDefl);
+
+        XLSX.utils.book_append_sheet(wb, wsReac, '支点反力');
+        XLSX.utils.book_append_sheet(wb, wsElem, '要素断面力');
+        XLSX.utils.book_append_sheet(wb, wsDefl, '節点たわみ');
+
+        XLSX.writeFile(wb, 'beam_analysis_results.xlsx');
+        showToast('解析結果一覧（Excel .xlsx）をダウンロードしました。', 'success');
+      } catch (err) {
+        showToast(`Excel出力に失敗しました: ${err.message}`, 'error');
+      }
+    }
+
+    // 最新の解析結果保持
+    let latestResult = null;
+
+    /**
+     * 入力値取得・節点番号上限同期・解析実行・全UI更新
+     */
+    function recalculateAndRender() {
+      const selectNElem = document.getElementById('selectNElem');
+      const inputPNode = document.getElementById('inputPNode');
+      const nodeRangeText = document.getElementById('nodeRangeText');
+      const errorBanner = document.getElementById('errorBanner');
+      const zeroLoadBanner = document.getElementById('zeroLoadBanner');
+
+      let nElem = parseInt(selectNElem.value, 10) || 10;
+      if (nElem % 2 !== 0) nElem += 1;
+      const nNodes = nElem + 1;
+
+      nodeRangeText.textContent = `1〜${nNodes}`;
+      inputPNode.max = String(nNodes);
+      if (parseInt(inputPNode.value, 10) > nNodes) {
+        inputPNode.value = String(Math.max(1, Math.round(nNodes / 2)));
+      }
+
+      const params = {
+        L: document.getElementById('inputL').value,
+        E: document.getElementById('inputE').value,
+        I: document.getElementById('inputI').value,
+        n_elem: nElem,
+        q_input: document.getElementById('inputQ').value,
+        P_input: document.getElementById('inputP').value,
+        P_node: inputPNode.value,
+      };
+
+      try {
+        const res = runBeamAnalysis(params);
+        latestResult = res;
+
+        errorBanner.classList.add('hidden');
+        errorBanner.textContent = '';
+
+        if (!res.maxInfo.use_q && !res.maxInfo.use_p) {
+          zeroLoadBanner.classList.remove('hidden');
+        } else {
+          zeroLoadBanner.classList.add('hidden');
+        }
+
+        // KPI 更新
+        document.getElementById('kpiMaxDeflLabel').textContent =
+          `最大たわみ（節点 ${res.maxInfo.node} / 位置 x = ${fmt3(res.maxInfo.x)} [m]）`;
+        document.getElementById('kpiMaxDeflValue').textContent =
+          `${fmt3(res.maxInfo.defl_mm)} [mm]`;
+
+        const rLeftKn = res.reactionRowsKn[0][3];
+        const rRightKn = res.reactionRowsKn[1][3];
+        document.getElementById('kpiReactions').innerHTML = `
+          <div>左端ピン: ${fmt3(rLeftKn)} [kN]</div>
+          <div>右端ローラ: ${fmt3(rRightKn)} [kN]</div>
+        `;
+
+        const qBadge = res.maxInfo.use_q ? `q=${res.maxInfo.q_val}kN/m` : 'q=無効';
+        const pBadge = res.maxInfo.use_p ? `P=${res.maxInfo.p_val}kN(節点${res.maxInfo.p_node})` : 'P=無効';
+        document.getElementById('modelSummaryBadge').textContent =
+          `L=${fmt3(res.L)}m / ${res.maxInfo.n_elem}要素 / ${qBadge}, ${pBadge}`;
+
+        // 描画更新
+        drawModelCanvas(document.getElementById('modelCanvas'), res);
+        updateCharts(res);
+        renderTables(res);
+      } catch (err) {
+        errorBanner.textContent = `入力・解析エラー: ${err.message}`;
+        errorBanner.classList.remove('hidden');
+      }
+    }
+
+    /**
+     * 初期値リセット処理
+     */
+    function resetDefaults() {
+      document.getElementById('inputL').value = '6.0';
+      document.getElementById('inputE').value = '200000.0';
+      document.getElementById('inputI').value = '8.0e-5';
+      document.getElementById('selectNElem').value = '10';
+      document.getElementById('inputQ').value = '10.0';
+      document.getElementById('inputP').value = '50.0';
+      document.getElementById('inputPNode').value = '6';
+      recalculateAndRender();
+      showToast('入力パラメータを初期値に戻しました。', 'info');
+    }
+
+    // イベント登録
+    document.addEventListener('DOMContentLoaded', () => {
+      const inputIds = ['inputL', 'inputE', 'inputI', 'selectNElem', 'inputQ', 'inputP', 'inputPNode'];
+      inputIds.forEach((id) => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', recalculateAndRender);
+        el.addEventListener('change', recalculateAndRender);
+      });
+
+      document.getElementById('btnResetDefaults').addEventListener('click', resetDefaults);
+      document.getElementById('btnDownloadPng').addEventListener('click', () => exportSummaryPng(latestResult));
+      document.getElementById('btnDownloadExcel').addEventListener('click', () => exportExcelXlsx(latestResult));
+
+      // リサイズ時にモデル図を再描画
+      window.addEventListener('resize', () => {
+        if (latestResult) {
+          drawModelCanvas(document.getElementById('modelCanvas'), latestResult);
+        }
+      });
+
+      // カラースキーム変更時にも再描画
+      if (window.matchMedia) {
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+          if (latestResult) {
+            drawModelCanvas(document.getElementById('modelCanvas'), latestResult);
+            updateCharts(latestResult);
+          }
+        });
+      }
+
+      recalculateAndRender();
+    });
+  </script>
+</body>
+</html>
